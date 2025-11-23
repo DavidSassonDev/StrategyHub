@@ -1,0 +1,787 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  Compass, 
+  Target, 
+  Map, 
+  TrendingUp, 
+  Users, 
+  BarChart3, 
+  CheckCircle2, 
+  ArrowRight,
+  Plus,
+  Trash2,
+  ChevronDown,
+  ChevronUp,
+  BookOpen,
+  Layout,
+  Save,
+  PieChart,
+  Sparkles,
+  Loader2,
+  Wand2
+} from 'lucide-react';
+
+// --- Gemini API Helper ---
+
+const generateContent = async (prompt, jsonMode = false) => {
+  const apiKey = ""; // Provided by runtime environment
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+
+  const payload = {
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: jsonMode ? { responseMimeType: "application/json" } : {}
+  };
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    
+    const data = await response.json();
+    const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    
+    if (!text) throw new Error("No response from AI");
+    return jsonMode ? JSON.parse(text) : text;
+  } catch (error) {
+    console.error("AI Generation Error:", error);
+    return null;
+  }
+};
+
+// --- Components ---
+
+const Card = ({ children, className = "" }) => (
+  <div className={`bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden ${className}`}>
+    {children}
+  </div>
+);
+
+const Button = ({ onClick, children, variant = "primary", className = "", icon: Icon, isLoading = false, disabled = false }) => {
+  const baseStyle = "px-4 py-2 rounded-lg font-medium transition-all duration-200 flex items-center justify-center gap-2";
+  const variants = {
+    primary: "bg-blue-600 text-white hover:bg-blue-700 shadow-sm hover:shadow-md",
+    secondary: "bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200",
+    outline: "border-2 border-blue-600 text-blue-600 hover:bg-blue-50",
+    danger: "text-red-600 hover:bg-red-50 border border-red-200",
+    ai: "bg-gradient-to-r from-violet-600 to-indigo-600 text-white hover:from-violet-700 hover:to-indigo-700 shadow-sm hover:shadow-md"
+  };
+  
+  return (
+    <button 
+      onClick={onClick} 
+      disabled={isLoading || disabled}
+      className={`${baseStyle} ${variants[variant]} ${disabled || isLoading ? 'opacity-70 cursor-not-allowed' : ''} ${className}`}
+    >
+      {isLoading ? <Loader2 size={18} className="animate-spin" /> : Icon && <Icon size={18} />}
+      {children}
+    </button>
+  );
+};
+
+// --- Educational Content Data ---
+
+const knowledgeBase = {
+  process: {
+    title: "Strategic Planning Process (4 Phases)",
+    icon: Compass,
+    content: [
+      { step: "1. Assessment (Where are we?)", desc: "Environmental scanning, SWOT Analysis, and reviewing past performance." },
+      { step: "2. Formulation (Where are we going?)", desc: "Defining Mission, Vision, and setting high-level Annual Objectives." },
+      { step: "3. Implementation (How do we get there?)", desc: "Creating the Execution Map, assigning resources, and setting Quarterly Actions." },
+      { step: "4. Evaluation (How are we doing?)", desc: "Monitoring KPIs, quarterly reviews, and adjusting the plan." }
+    ]
+  },
+  bestPractices: {
+    title: "Best Practices for Effectiveness",
+    icon: CheckCircle2,
+    points: [
+      "Involve key stakeholders early to ensure buy-in.",
+      "Keep the plan simple (1-2 pages) for better retention.",
+      "Review progress quarterly, not just annually.",
+      "Base decisions on data, not just intuition.",
+      "Communicate the strategy clearly to every employee."
+    ]
+  },
+  bsc: {
+    title: "The Balanced Scorecard (BSC)",
+    icon: PieChart,
+    desc: "A framework to translate strategy into action across four perspectives:",
+    perspectives: [
+      { name: "Financial", q: "To succeed financially, how should we appear to our shareholders?", color: "bg-green-100 text-green-800" },
+      { name: "Customer", q: "To achieve our vision, how should we appear to our customers?", color: "bg-blue-100 text-blue-800" },
+      { name: "Internal Processes", q: "To satisfy shareholders and customers, at what processes must we excel?", color: "bg-purple-100 text-purple-800" },
+      { name: "Learning & Growth", q: "To achieve our vision, how will we sustain our ability to change and improve?", color: "bg-orange-100 text-orange-800" }
+    ]
+  },
+  mboVsOkr: {
+    title: "Goal Setting: MBO vs OKR",
+    icon: Target,
+    comparison: [
+      { feature: "Focus", mbo: "What (Results)", okr: "What (Objective) & How (Key Results)" },
+      { feature: "Cadence", mbo: "Annual", okr: "Quarterly / Monthly" },
+      { feature: "Transparency", mbo: "Private (Manager/Employee)", okr: "Public (Transparent to all)" },
+      { feature: "Risk Appetite", mbo: "Risk Averse (Tied to Pay)", okr: "Aspirational (Aggressive Goals)" },
+      { feature: "Direction", mbo: "Top-Down", okr: "Top-Down & Bottom-Up" }
+    ]
+  }
+};
+
+export default function StrategicPlanningApp() {
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [planData, setPlanData] = useState({
+    companyName: "My Small Business",
+    businessDescription: "", // New field for AI context
+    mission: "",
+    vision: "",
+    swot: { strengths: [], weaknesses: [], opportunities: [], threats: [] },
+    objectives: [], 
+  });
+
+  // AI Loading States
+  const [isGeneratingFoundation, setIsGeneratingFoundation] = useState(false);
+  const [isGeneratingSWOT, setIsGeneratingSWOT] = useState(false);
+  const [generatingActionsFor, setGeneratingActionsFor] = useState(null); // Objective ID
+
+  // --- Handlers ---
+
+  const updateField = (field, value) => {
+    setPlanData(prev => ({ ...prev, [field]: value }));
+  };
+
+  const addSwotItem = (type, text) => {
+    if (!text) return;
+    setPlanData(prev => ({
+      ...prev,
+      swot: {
+        ...prev.swot,
+        [type]: [...prev.swot[type], text]
+      }
+    }));
+  };
+
+  const removeSwotItem = (type, index) => {
+    setPlanData(prev => ({
+      ...prev,
+      swot: {
+        ...prev.swot,
+        [type]: prev.swot[type].filter((_, i) => i !== index)
+      }
+    }));
+  };
+
+  const addObjective = (text, perspective) => {
+    if (!text) return;
+    const newObj = {
+      id: Date.now(),
+      text,
+      perspective,
+      quarterlyActions: []
+    };
+    setPlanData(prev => ({ ...prev, objectives: [...prev.objectives, newObj] }));
+  };
+
+  const addActionToObjective = (objId, actionText, quarter) => {
+    if (!actionText) return;
+    setPlanData(prev => ({
+      ...prev,
+      objectives: prev.objectives.map(obj => {
+        if (obj.id === objId) {
+          return {
+            ...obj,
+            quarterlyActions: [...obj.quarterlyActions, { id: Date.now(), text: actionText, quarter, completed: false }]
+          };
+        }
+        return obj;
+      })
+    }));
+  };
+
+  const deleteObjective = (id) => {
+    setPlanData(prev => ({
+      ...prev,
+      objectives: prev.objectives.filter(o => o.id !== id)
+    }));
+  };
+
+  // --- AI Handlers ---
+
+  const handleAiFoundation = async () => {
+    if (!planData.businessDescription) {
+      alert("Please enter a business description first.");
+      return;
+    }
+    setIsGeneratingFoundation(true);
+    const prompt = `You are a strategic planning consultant. Based on this business description: "${planData.businessDescription}", generate a concise Mission Statement and a Vision Statement. Return ONLY a JSON object with keys "mission" and "vision".`;
+    
+    const result = await generateContent(prompt, true);
+    if (result) {
+      setPlanData(prev => ({
+        ...prev,
+        mission: result.mission || prev.mission,
+        vision: result.vision || prev.vision
+      }));
+    }
+    setIsGeneratingFoundation(false);
+  };
+
+  const handleAiSWOT = async () => {
+    if (!planData.businessDescription) {
+      alert("Please enter a business description first.");
+      return;
+    }
+    setIsGeneratingSWOT(true);
+    const prompt = `You are a strategic planning consultant. Based on this business description: "${planData.businessDescription}", generate a SWOT analysis. Return ONLY a JSON object with keys "strengths", "weaknesses", "opportunities", "threats", where each value is an array of 3 concise strings.`;
+    
+    const result = await generateContent(prompt, true);
+    if (result) {
+      setPlanData(prev => ({
+        ...prev,
+        swot: {
+          strengths: [...prev.swot.strengths, ...(result.strengths || [])],
+          weaknesses: [...prev.swot.weaknesses, ...(result.weaknesses || [])],
+          opportunities: [...prev.swot.opportunities, ...(result.opportunities || [])],
+          threats: [...prev.swot.threats, ...(result.threats || [])]
+        }
+      }));
+    }
+    setIsGeneratingSWOT(false);
+  };
+
+  const handleAiActions = async (objId, objText) => {
+    setGeneratingActionsFor(objId);
+    const prompt = `You are a strategic planning consultant. The company has an annual objective: "${objText}" (Context: ${planData.businessDescription}). Generate 4 distinct tactical actions, one for each quarter (Q1, Q2, Q3, Q4) to achieve this. Return ONLY a JSON object with keys "Q1", "Q2", "Q3", "Q4" containing the action text strings.`;
+    
+    const result = await generateContent(prompt, true);
+    if (result) {
+      setPlanData(prev => ({
+        ...prev,
+        objectives: prev.objectives.map(obj => {
+          if (obj.id === objId) {
+            const newActions = [];
+            ['Q1', 'Q2', 'Q3', 'Q4'].forEach(q => {
+              if (result[q]) newActions.push({ id: Date.now() + Math.random(), text: result[q], quarter: q, completed: false });
+            });
+            return { ...obj, quarterlyActions: [...obj.quarterlyActions, ...newActions] };
+          }
+          return obj;
+        })
+      }));
+    }
+    setGeneratingActionsFor(null);
+  };
+
+  // --- Render Views ---
+
+  const renderDashboard = () => (
+    <div className="space-y-6 animate-fade-in">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        {/* Welcome / Stats */}
+        <div className="bg-gradient-to-br from-blue-600 to-indigo-700 rounded-xl p-8 text-white shadow-lg">
+          <div className="flex items-start justify-between mb-2">
+             <h2 className="text-3xl font-bold">Strategic Command Center</h2>
+             <Sparkles className="text-yellow-300 animate-pulse" size={24} />
+          </div>
+          <p className="text-blue-100 mb-6">Welcome to your AI-powered planning workspace.</p>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="bg-white/10 backdrop-blur-sm p-4 rounded-lg">
+              <div className="text-3xl font-bold">{planData.objectives.length}</div>
+              <div className="text-sm text-blue-100">Annual Objectives</div>
+            </div>
+            <div className="bg-white/10 backdrop-blur-sm p-4 rounded-lg">
+              <div className="text-3xl font-bold">
+                {planData.objectives.reduce((acc, obj) => acc + obj.quarterlyActions.length, 0)}
+              </div>
+              <div className="text-sm text-blue-100">Quarterly Actions</div>
+            </div>
+          </div>
+          <div className="mt-8 flex gap-3">
+             <button onClick={() => setActiveTab('planner')} className="bg-white text-blue-700 px-6 py-2 rounded-full font-semibold hover:bg-blue-50 transition shadow-sm">
+               Build Plan
+             </button>
+             <button onClick={() => setActiveTab('learn')} className="bg-blue-500/30 text-white border border-blue-400/50 px-6 py-2 rounded-full font-semibold hover:bg-blue-500/50 transition">
+               Learn Frameworks
+             </button>
+          </div>
+        </div>
+
+        {/* Quick View Execution Map */}
+        <Card className="p-6">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+              <Map className="text-blue-600" size={20}/> Execution Snapshot
+            </h3>
+            <span className="text-xs font-medium text-slate-500 bg-slate-100 px-2 py-1 rounded">Current Quarter</span>
+          </div>
+          {planData.objectives.length === 0 ? (
+            <div className="h-48 flex flex-col items-center justify-center text-slate-400 border-2 border-dashed border-slate-100 rounded-lg">
+              <Map size={48} className="mb-2 opacity-20" />
+              <p>No objectives set yet.</p>
+              <button onClick={() => setActiveTab('planner')} className="text-blue-600 text-sm font-medium mt-2 hover:underline">Start Planning</button>
+            </div>
+          ) : (
+            <div className="space-y-4 max-h-64 overflow-y-auto">
+              {planData.objectives.slice(0, 3).map(obj => (
+                <div key={obj.id} className="border-b border-slate-100 pb-3 last:border-0">
+                  <div className="font-semibold text-slate-700 text-sm mb-1">{obj.text}</div>
+                  <div className="flex flex-wrap gap-2">
+                    {obj.quarterlyActions.length > 0 ? (
+                       obj.quarterlyActions.slice(0,2).map(action => (
+                         <span key={action.id} className="text-xs bg-emerald-50 text-emerald-700 px-2 py-1 rounded border border-emerald-100">
+                           {action.text}
+                         </span>
+                       ))
+                    ) : (
+                      <span className="text-xs text-slate-400 italic">No actions defined</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
+
+      {/* Educational Teasers */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div onClick={() => setActiveTab('learn')} className="cursor-pointer group hover:-translate-y-1 transition-transform duration-200">
+          <Card className="p-5 border-l-4 border-l-blue-500 h-full">
+            <h4 className="font-bold text-slate-800 mb-2 flex items-center gap-2">
+              <Compass size={18} /> The 4-Phase Process
+            </h4>
+            <p className="text-sm text-slate-600">Understand the cycle of Assessment, Formulation, Implementation, and Evaluation.</p>
+          </Card>
+        </div>
+        <div onClick={() => setActiveTab('learn')} className="cursor-pointer group hover:-translate-y-1 transition-transform duration-200">
+          <Card className="p-5 border-l-4 border-l-purple-500 h-full">
+             <h4 className="font-bold text-slate-800 mb-2 flex items-center gap-2">
+              <PieChart size={18} /> Balanced Scorecard
+            </h4>
+            <p className="text-sm text-slate-600">Balance your strategy across Financial, Customer, Internal, and Learning perspectives.</p>
+          </Card>
+        </div>
+        <div onClick={() => setActiveTab('learn')} className="cursor-pointer group hover:-translate-y-1 transition-transform duration-200">
+          <Card className="p-5 border-l-4 border-l-orange-500 h-full">
+             <h4 className="font-bold text-slate-800 mb-2 flex items-center gap-2">
+              <Target size={18} /> MBO vs OKR
+            </h4>
+            <p className="text-sm text-slate-600">Compare goal-setting systems to find the right fit for your SME.</p>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderLearningCenter = () => (
+    <div className="space-y-8 max-w-4xl mx-auto animate-fade-in">
+      <div className="text-center mb-8">
+        <h2 className="text-3xl font-bold text-slate-800">Strategic Knowledge Base</h2>
+        <p className="text-slate-600 mt-2">Core concepts derived from best practices and management frameworks.</p>
+      </div>
+
+      {/* 4 Phases */}
+      <Card className="p-6">
+        <div className="flex items-start gap-4">
+          <div className="bg-blue-100 p-3 rounded-lg text-blue-600"><Compass size={24}/></div>
+          <div className="w-full">
+            <h3 className="text-xl font-bold text-slate-800 mb-4">{knowledgeBase.process.title}</h3>
+            <div className="grid md:grid-cols-2 gap-4">
+              {knowledgeBase.process.content.map((item, idx) => (
+                <div key={idx} className="bg-slate-50 p-4 rounded-lg border border-slate-100">
+                  <div className="font-bold text-blue-700 mb-1">{item.step}</div>
+                  <div className="text-sm text-slate-600">{item.desc}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      {/* Strategic vs Operational Comparison */}
+      <Card className="p-6">
+         <div className="flex items-start gap-4">
+          <div className="bg-indigo-100 p-3 rounded-lg text-indigo-600"><Layout size={24}/></div>
+          <div className="w-full">
+            <h3 className="text-xl font-bold text-slate-800 mb-4">Strategic vs. Operational Planning</h3>
+            <div className="flex flex-col md:flex-row gap-6">
+              <div className="flex-1 bg-gradient-to-br from-slate-800 to-slate-900 text-white p-5 rounded-xl shadow-md">
+                <h4 className="font-bold text-lg mb-2 border-b border-slate-600 pb-2">Strategic (The "What")</h4>
+                <ul className="space-y-2 text-sm text-slate-300">
+                  <li className="flex gap-2"><ArrowRight size={14} className="mt-1 shrink-0"/> Long-term (1-5 years)</li>
+                  <li className="flex gap-2"><ArrowRight size={14} className="mt-1 shrink-0"/> Defines Vision & Direction</li>
+                  <li className="flex gap-2"><ArrowRight size={14} className="mt-1 shrink-0"/> Executive/Leadership focus</li>
+                  <li className="flex gap-2"><ArrowRight size={14} className="mt-1 shrink-0"/> "Doing the right things"</li>
+                </ul>
+              </div>
+              <div className="flex items-center justify-center text-slate-400">
+                <ArrowRight size={24} className="rotate-90 md:rotate-0" />
+              </div>
+              <div className="flex-1 bg-white border-2 border-slate-100 p-5 rounded-xl shadow-sm">
+                <h4 className="font-bold text-lg mb-2 text-slate-800 border-b border-slate-100 pb-2">Operational (The "How")</h4>
+                <ul className="space-y-2 text-sm text-slate-600">
+                  <li className="flex gap-2"><ArrowRight size={14} className="mt-1 shrink-0"/> Short-term (Quarterly/Daily)</li>
+                  <li className="flex gap-2"><ArrowRight size={14} className="mt-1 shrink-0"/> Defines Actions & Resources</li>
+                  <li className="flex gap-2"><ArrowRight size={14} className="mt-1 shrink-0"/> Manager/Team focus</li>
+                  <li className="flex gap-2"><ArrowRight size={14} className="mt-1 shrink-0"/> "Doing things right"</li>
+                </ul>
+              </div>
+            </div>
+            <div className="mt-4 bg-yellow-50 p-3 rounded text-sm text-yellow-800 flex items-center gap-2">
+              <TrendingUp size={16} />
+              <strong>Tip:</strong> The "Execution Map" connects these two worlds.
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      {/* Balanced Scorecard */}
+      <Card className="p-6">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="bg-purple-100 p-2 rounded text-purple-600"><PieChart size={24}/></div>
+          <h3 className="text-xl font-bold text-slate-800">{knowledgeBase.bsc.title}</h3>
+        </div>
+        <p className="text-slate-600 mb-6">{knowledgeBase.bsc.desc}</p>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {knowledgeBase.bsc.perspectives.map((p, idx) => (
+            <div key={idx} className={`${p.color} p-4 rounded-lg`}>
+              <div className="font-bold text-lg mb-1">{p.name} Perspective</div>
+              <div className="text-sm opacity-90 italic">"{p.q}"</div>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      {/* MBO vs OKR */}
+      <Card className="p-6">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="bg-orange-100 p-2 rounded text-orange-600"><Target size={24}/></div>
+          <h3 className="text-xl font-bold text-slate-800">{knowledgeBase.mboVsOkr.title}</h3>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200">
+                <th className="p-3 font-semibold text-slate-600">Feature</th>
+                <th className="p-3 font-semibold text-slate-800">MBO (Traditional)</th>
+                <th className="p-3 font-semibold text-blue-700">OKR (Modern/Agile)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {knowledgeBase.mboVsOkr.comparison.map((row, idx) => (
+                <tr key={idx} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
+                  <td className="p-3 font-medium text-slate-500">{row.feature}</td>
+                  <td className="p-3 text-slate-700">{row.mbo}</td>
+                  <td className="p-3 text-slate-700 font-medium">{row.okr}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </div>
+  );
+
+  const renderPlanner = () => (
+    <div className="space-y-6 max-w-5xl mx-auto animate-fade-in">
+      <div className="flex justify-between items-center mb-2">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-800">Strategic Planner</h2>
+          <p className="text-slate-500 text-sm">Build your annual plan step-by-step.</p>
+        </div>
+        <Button variant="primary" icon={Save} onClick={() => setActiveTab('dashboard')}>Save Progress</Button>
+      </div>
+
+      {/* Section 1: Foundation */}
+      <Card className="p-6 border-l-4 border-l-blue-600">
+        <div className="flex justify-between items-center mb-4">
+          <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+            <span className="bg-blue-600 text-white w-6 h-6 rounded-full flex items-center justify-center text-xs">1</span>
+            Foundation
+          </h3>
+        </div>
+
+        {/* Business Context Input */}
+        <div className="mb-6 bg-blue-50 p-4 rounded-lg border border-blue-100">
+          <div className="flex justify-between items-center mb-2">
+            <label className="text-sm font-bold text-blue-800 flex items-center gap-2">
+              <Wand2 size={16} /> Business Context (Used for AI features)
+            </label>
+            <span className="text-xs text-blue-600">Describe your business, industry, and style.</span>
+          </div>
+          <textarea 
+            className="w-full border border-blue-200 rounded-lg p-3 text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white"
+            rows="2"
+            placeholder="e.g., A family-owned artisan bakery in Chicago specializing in sourdough and gluten-free pastries. We want to expand to wholesale next year."
+            value={planData.businessDescription}
+            onChange={(e) => updateField('businessDescription', e.target.value)}
+          ></textarea>
+        </div>
+
+        <div className="grid md:grid-cols-2 gap-6">
+          <div className="space-y-2">
+            <div className="flex justify-between items-center">
+              <label className="text-sm font-semibold text-slate-700">Mission Statement</label>
+              <Button 
+                variant="ai" 
+                className="py-1 px-2 text-xs h-8" 
+                icon={Sparkles}
+                onClick={handleAiFoundation}
+                isLoading={isGeneratingFoundation}
+              >
+                Draft for Me
+              </Button>
+            </div>
+            <textarea 
+              className="w-full border border-slate-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+              rows="3"
+              placeholder="Why we exist..."
+              value={planData.mission}
+              onChange={(e) => updateField('mission', e.target.value)}
+            ></textarea>
+          </div>
+          <div className="space-y-2">
+            <div className="flex justify-between items-center">
+              <label className="text-sm font-semibold text-slate-700">Vision Statement</label>
+              <Button 
+                variant="ai" 
+                className="py-1 px-2 text-xs h-8" 
+                icon={Sparkles}
+                onClick={handleAiFoundation}
+                isLoading={isGeneratingFoundation}
+              >
+                Draft for Me
+              </Button>
+            </div>
+            <textarea 
+              className="w-full border border-slate-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+              rows="3"
+              placeholder="Where we are going..."
+              value={planData.vision}
+              onChange={(e) => updateField('vision', e.target.value)}
+            ></textarea>
+          </div>
+        </div>
+      </Card>
+
+      {/* Section 2: SWOT */}
+      <Card className="p-6 border-l-4 border-l-indigo-600">
+        <div className="flex justify-between items-center mb-4">
+          <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+            <span className="bg-indigo-600 text-white w-6 h-6 rounded-full flex items-center justify-center text-xs">2</span>
+            SWOT Assessment
+          </h3>
+          <Button 
+            variant="ai" 
+            className="py-1 px-3 text-xs" 
+            icon={Sparkles} 
+            onClick={handleAiSWOT}
+            isLoading={isGeneratingSWOT}
+          >
+            Generate SWOT Analysis
+          </Button>
+        </div>
+        
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {['strengths', 'weaknesses', 'opportunities', 'threats'].map(type => (
+            <div key={type} className="bg-slate-50 p-4 rounded-lg border border-slate-100">
+              <h4 className="uppercase text-xs font-bold text-slate-500 mb-3 tracking-wider">{type}</h4>
+              <ul className="space-y-2 mb-3">
+                {planData.swot[type].map((item, idx) => (
+                  <li key={idx} className="text-sm bg-white px-3 py-2 rounded shadow-sm flex justify-between items-center group animate-slide-in">
+                    {item}
+                    <button onClick={() => removeSwotItem(type, idx)} className="text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition"><Trash2 size={14}/></button>
+                  </li>
+                ))}
+              </ul>
+              <div className="flex gap-2">
+                <input 
+                  id={`input-${type}`}
+                  type="text" 
+                  className="flex-1 text-sm border border-slate-300 rounded px-2 py-1 focus:outline-none focus:border-blue-500"
+                  placeholder="Add item..."
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      addSwotItem(type, e.target.value);
+                      e.target.value = '';
+                    }
+                  }}
+                />
+                <button 
+                  onClick={() => {
+                    const el = document.getElementById(`input-${type}`);
+                    addSwotItem(type, el.value);
+                    el.value = '';
+                  }}
+                  className="bg-indigo-100 text-indigo-700 rounded p-1 hover:bg-indigo-200"
+                >
+                  <Plus size={16}/>
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      {/* Section 3: Annual Objectives & Execution Map */}
+      <Card className="p-6 border-l-4 border-l-emerald-600">
+        <div className="flex justify-between items-start mb-6">
+           <div>
+            <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+              <span className="bg-emerald-600 text-white w-6 h-6 rounded-full flex items-center justify-center text-xs">3</span>
+              Execution Map (Objectives & Actions)
+            </h3>
+            <p className="text-sm text-slate-500 mt-1">Translate annual goals into quarterly tactical actions.</p>
+           </div>
+           
+           <div className="bg-slate-100 p-3 rounded-lg flex flex-col gap-2 w-full max-w-sm">
+             <span className="text-xs font-bold text-slate-500 uppercase">New Annual Objective</span>
+             <input 
+               id="new-obj-text"
+               type="text" 
+               placeholder="e.g. Increase Revenue by 20%" 
+               className="text-sm p-2 rounded border border-slate-300 w-full"
+             />
+             <div className="flex gap-2">
+               <select id="new-obj-persp" className="text-sm p-2 rounded border border-slate-300 flex-1">
+                 <option value="Financial">Financial</option>
+                 <option value="Customer">Customer</option>
+                 <option value="Internal">Internal Process</option>
+                 <option value="Growth">Learning & Growth</option>
+               </select>
+               <Button 
+                 variant="primary" 
+                 className="py-1 px-3 text-xs"
+                 onClick={() => {
+                   const text = document.getElementById('new-obj-text').value;
+                   const persp = document.getElementById('new-obj-persp').value;
+                   addObjective(text, persp);
+                   document.getElementById('new-obj-text').value = '';
+                 }}
+               >Add</Button>
+             </div>
+           </div>
+        </div>
+
+        <div className="space-y-6">
+          {planData.objectives.length === 0 && (
+             <div className="text-center py-8 bg-slate-50 rounded-lg border border-dashed border-slate-300">
+               <p className="text-slate-400">No annual objectives defined yet.</p>
+             </div>
+          )}
+
+          {planData.objectives.map((obj) => (
+            <div key={obj.id} className="border border-slate-200 rounded-lg overflow-hidden animate-slide-in">
+              <div className="bg-slate-50 p-4 flex justify-between items-center border-b border-slate-200">
+                <div className="flex items-center gap-3">
+                  <span className={`text-xs font-bold px-2 py-1 rounded uppercase tracking-wide
+                    ${obj.perspective === 'Financial' ? 'bg-green-100 text-green-700' : 
+                      obj.perspective === 'Customer' ? 'bg-blue-100 text-blue-700' :
+                      obj.perspective === 'Internal' ? 'bg-purple-100 text-purple-700' : 'bg-orange-100 text-orange-700'
+                    }`}>
+                    {obj.perspective}
+                  </span>
+                  <span className="font-semibold text-slate-800">{obj.text}</span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <Button 
+                    variant="ai" 
+                    className="py-1 px-2 text-xs h-8" 
+                    icon={Sparkles}
+                    onClick={() => handleAiActions(obj.id, obj.text)}
+                    isLoading={generatingActionsFor === obj.id}
+                  >
+                    Suggest Actions
+                  </Button>
+                  <button onClick={() => deleteObjective(obj.id)} className="text-slate-400 hover:text-red-500"><Trash2 size={16}/></button>
+                </div>
+              </div>
+              
+              <div className="p-4 bg-white">
+                <h5 className="text-xs font-bold text-slate-400 uppercase mb-3 flex items-center gap-2">
+                  <Map size={12}/> Quarterly Execution Plan
+                </h5>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {['Q1', 'Q2', 'Q3', 'Q4'].map(q => (
+                    <div key={q} className="bg-slate-50 p-3 rounded border border-slate-100 flex flex-col h-full">
+                      <div className="text-xs font-bold text-slate-500 mb-2">{q} Actions</div>
+                      <div className="flex-1 space-y-2 mb-2">
+                        {obj.quarterlyActions.filter(a => a.quarter === q).map(action => (
+                          <div key={action.id} className="bg-white p-2 rounded shadow-sm text-xs text-slate-700 border border-slate-100 animate-slide-in">
+                            {action.text}
+                          </div>
+                        ))}
+                      </div>
+                      <div className="mt-auto pt-2 border-t border-slate-100">
+                        <input 
+                          type="text"
+                          placeholder="+ Add Action"
+                          className="w-full text-xs bg-transparent focus:bg-white focus:outline-none p-1 rounded"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              addActionToObjective(obj.id, e.target.value, q);
+                              e.target.value = '';
+                            }
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+
+  return (
+    <div className="flex flex-col h-screen bg-slate-50 font-sans text-slate-900">
+      {/* Navbar */}
+      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between sticky top-0 z-10 shadow-sm">
+        <div className="flex items-center gap-3">
+          <div className="bg-blue-600 p-2 rounded-lg text-white">
+            <Compass size={24} />
+          </div>
+          <div>
+            <h1 className="font-bold text-xl leading-none tracking-tight">StrategyHub</h1>
+            <p className="text-xs text-slate-500 font-medium">Small Business Planning Suite</p>
+          </div>
+        </div>
+        
+        <nav className="hidden md:flex bg-slate-100 p-1 rounded-lg">
+          {['dashboard', 'learn', 'planner'].map(tab => (
+            <button
+              key={tab}
+              onClick={() => setActiveTab(tab)}
+              className={`px-4 py-2 rounded-md text-sm font-medium transition-all ${
+                activeTab === tab 
+                  ? 'bg-white text-blue-700 shadow-sm' 
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {tab.charAt(0).toUpperCase() + tab.slice(1)}
+            </button>
+          ))}
+        </nav>
+      </header>
+
+      {/* Main Content Area */}
+      <main className="flex-1 overflow-y-auto p-4 md:p-8">
+        {activeTab === 'dashboard' && renderDashboard()}
+        {activeTab === 'learn' && renderLearningCenter()}
+        {activeTab === 'planner' && renderPlanner()}
+      </main>
+
+      <style>{`
+        @keyframes fadeIn {
+          from { opacity: 0; transform: translateY(10px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fade-in { animation: fadeIn 0.4s ease-out forwards; }
+        .animate-slide-in { animation: fadeIn 0.3s ease-out forwards; }
+      `}</style>
+    </div>
+  );
+}
